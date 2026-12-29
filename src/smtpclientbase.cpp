@@ -1204,67 +1204,49 @@ int SMTPClientBase::extractReturnCode(const char *pOutput) {
     return -1;
 }
 
-ServerAuthOptions *ParseAuthenticationOptions(const std::string &authLine) {
-    ServerAuthOptions *retval = nullptr;
-    const std::string AUTH_LINE_PREFIX = "250-AUTH";
-    const std::string AUTH_LINE_PREFIX_ALTERNATE = "250 AUTH";
-    std::string line = authLine;
-    // Find the line that begin with 250-AUTH or 250 AUTH
-    if (line.substr(0, AUTH_LINE_PREFIX.length()) == AUTH_LINE_PREFIX ||
-        line.substr(0, AUTH_LINE_PREFIX_ALTERNATE.length()) == AUTH_LINE_PREFIX_ALTERNATE) {
-        retval = new ServerAuthOptions();
-        // Find each options
-        std::vector<std::string> options;
-        size_t line_character_index { 0 };
-        while ((line_character_index = line.find(' ')) != std::string::npos) {
-            std::string option { line.substr(0, line_character_index)};
-            options.push_back(option);
-            line.erase(0, line_character_index + 1);
-        }
-        options.push_back(line);
-        // Try to match the string options with the ServerAuthOptions struct attributes
-        for_each(options.begin(), options.end(), [&retval](const std::string &option) {
-            if (option == "PLAIN") {
-                retval->Plain = true;
-            } else if (option == "LOGIN") {
-                retval->Login = true;
-            } else if (option == "XOAUTH2") {
-                retval->XOAuth2 = true;
-            } else if (option == "PLAIN-CLIENTTOKEN") {
-                retval->Plain_ClientToken = true;
-            } else if (option == "OAUTHBEARER") {
-                retval->OAuthBearer = true;
-            } else if (option == "XOAUTH") {
-                retval->XOAuth = true;
-            }
-            });
-    }
-
-    return retval;
-}
-
 ServerAuthOptions *SMTPClientBase::extractAuthenticationOptions(const char *pEhloOutput) {
-    ServerAuthOptions *retVal = nullptr;
     if (pEhloOutput == nullptr) {
-        return retVal;
+        return nullptr;
     }
-    const std::string DELIMITER { "\r\n" };
-    std::string ehlo_output { pEhloOutput };
-    size_t ehlo_character_index { 0 };
-    while ((ehlo_character_index = ehlo_output.find(DELIMITER)) != std::string::npos) {
-        std::string line { ehlo_output.substr(0, ehlo_character_index)};
-        ServerAuthOptions *parsedAuthOptions = ParseAuthenticationOptions(line);
-        if (parsedAuthOptions) {
-            retVal = parsedAuthOptions;
-            break;
+
+    // Some servers advertise both legacy AUTH=LOGIN and standard AUTH LOGIN.
+    // Collect mechanisms across all AUTH lines in this EHLO response.
+    std::unique_ptr<ServerAuthOptions> options;
+    std::istringstream reply(pEhloOutput);
+    std::string line;
+    while (std::getline(reply, line)) {
+        if (line.compare(0, 4, "250-") != 0 && line.compare(0, 4, "250 ") != 0) {
+            continue;
         }
-        ehlo_output.erase(0, ehlo_character_index + DELIMITER.length());
+        std::string capability = StringUtils::toUpper(line.substr(4));
+        if (capability.compare(0, 5, "AUTH=") == 0) {
+            capability[4] = ' ';
+        }
+        std::istringstream fields(capability);
+        std::string token;
+        if (!(fields >> token) || token != "AUTH") {
+            continue;
+        }
+        if (!options) {
+            options.reset(new ServerAuthOptions());
+        }
+        while (fields >> token) {
+            if (token == "PLAIN") {
+                options->Plain = true;
+            } else if (token == "LOGIN") {
+                options->Login = true;
+            } else if (token == "XOAUTH2") {
+                options->XOAuth2 = true;
+            } else if (token == "PLAIN-CLIENTTOKEN") {
+                options->Plain_ClientToken = true;
+            } else if (token == "OAUTHBEARER") {
+                options->OAuthBearer = true;
+            } else if (token == "XOAUTH") {
+                options->XOAuth = true;
+            }
+        }
     }
-    // Check the final line for authentication options if none were found in previous lines.
-    if (!ehlo_output.empty() && retVal == nullptr) {
-        retVal = ParseAuthenticationOptions(ehlo_output);
-    }
-    return retVal;
+    return options.release();
 }
 
 std::string SMTPClientBase::generateHeaderAddressValues(const std::vector<jed_utils::MessageAddress *> &pList) {

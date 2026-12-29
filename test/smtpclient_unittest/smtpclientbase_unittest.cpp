@@ -485,6 +485,39 @@ TYPED_TEST(MultiSmtpClientBaseFixture, extractAuthenticationOptions_WithAuthMult
     ASSERT_TRUE(options->XOAuth);
 }
 
+TYPED_TEST(MultiSmtpClientBaseFixture, extractAuthenticationOptions_WithLegacyLoginBeforeStandardLogin_ReturnLogin) {
+    const char *reply = "250-PIPELINING\r\n"
+                        "250-AUTH=LOGIN\r\n"
+                        "250-AUTH LOGIN\r\n"
+                        "250-ENHANCEDSTATUSCODES\r\n"
+                        "250-8BITMIME\r\n"
+                        "250 XDUMPCONTEXT\r\n";
+    std::unique_ptr<ServerAuthOptions> options(TypeParam::extractAuthenticationOptions(reply));
+    ASSERT_NE(nullptr, options);
+    EXPECT_TRUE(options->Login);
+    EXPECT_FALSE(options->Plain);
+    EXPECT_FALSE(options->XOAuth2);
+}
+
+TYPED_TEST(MultiSmtpClientBaseFixture, extractAuthenticationOptions_WithLegacyAuthOnly_ReturnLogin) {
+    std::unique_ptr<ServerAuthOptions> options(TypeParam::extractAuthenticationOptions("250 AUTH=LOGIN\r\n"));
+    ASSERT_NE(nullptr, options);
+    EXPECT_TRUE(options->Login);
+}
+
+TYPED_TEST(MultiSmtpClientBaseFixture, extractAuthenticationOptions_WithMultipleAuthLines_CombineMethods) {
+    std::unique_ptr<ServerAuthOptions> options(TypeParam::extractAuthenticationOptions(
+        "250-AUTH LOGIN\r\n250 AUTH PLAIN XOAUTH2"));
+    ASSERT_NE(nullptr, options);
+    EXPECT_TRUE(options->Login);
+    EXPECT_TRUE(options->Plain);
+    EXPECT_TRUE(options->XOAuth2);
+}
+
+TYPED_TEST(MultiSmtpClientBaseFixture, extractAuthenticationOptions_WithUnrelatedAuthPrefix_ReturnNullptr) {
+    EXPECT_EQ(nullptr, TypeParam::extractAuthenticationOptions("250-AUTHINFO LOGIN\r\n250 OK\r\n"));
+}
+
 TYPED_TEST(MultiSmtpClientBaseFixture, getErrorMessage_WithZero_ReturnNoMessage) {
     ASSERT_EQ("No message correspond to this error code",
               std::string(TypeParam::getErrorMessage(0)));
